@@ -134,5 +134,3 @@ Yuliya Kolesnikova
 MIT
 
 ---
-
-The live demo link and the repository URL follow your other projects' pattern, but I made them up (`erechnungj.github.io`). Replace them with the real addresses before you publish.
