@@ -6,9 +6,7 @@ E-Rechnung is a single-page web app for German e-invoicing. You can create XRech
 
 🧾 **Live demo:** [erechnungj.github.io](https://erechnungj.github.io)
 
-🥛 **Try it instantly:** Open 
-
-**Empfangen** (Receive) and load the sample dairy milk-payment credit note.
+🥛 **Try it instantly:** Open **Empfangen** (Receive) and load the sample dairy milk-payment credit note.
 
 ## Features
 
@@ -132,5 +130,3 @@ Yuliya Kolesnikova
 ## License
 
 MIT
-
----
