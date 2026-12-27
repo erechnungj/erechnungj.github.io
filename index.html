@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- MIT License
-Copyright (c) 2025-2026 Yuliya Kolesnikova <0009-0000-6151-7415@orcid.org>
+Copyright (c) 2025-2027 Yuliya Kolesnikova <0009-0000-6151-7415@orcid.org>
 -->
 <html lang="de">
 <head>
@@ -152,7 +152,7 @@ textarea{resize:vertical;min-height:64px}
 table.inv-lines{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .inv-lines th{text-align:left;font-size:11.5px;color:var(--muted);border-bottom:1px solid var(--line);padding:6px}
 .inv-lines td{padding:8px 6px;border-bottom:1px solid #f0ede4;vertical-align:top}
-.r{text-align:right}
+.inv-lines .r,.r{text-align:right}
 .inv .totals{margin-top:14px}
 .inv-pay{margin-top:14px;padding:10px 12px;background:#f7f5ef;border-radius:8px;font-size:13px}
 .inv-foot{margin-top:12px;font-size:11px;color:var(--muted);font-family:ui-monospace,monospace;word-break:break-all}
@@ -425,20 +425,28 @@ function defaults(){return{lang:'de',view:'dash',docTab:'out',seq:1,draft:null,e
  docs:[]}}
 let S=load();
 function load(){try{const s=JSON.parse(localStorage.getItem(LS_KEY));if(s){const o=Object.assign(defaults(),s);if(!LANGS.includes(o.lang))o.lang='de';return o}}catch(e){}return defaults()}
-function save(){try{localStorage.setItem(LS_KEY,JSON.stringify(S))}catch(e){toast(t('storage_full'),'err')}}
+/* Returns false if the browser could not store the data */
+function save(){try{localStorage.setItem(LS_KEY,JSON.stringify(S));return true}catch(e){toast(t('storage_full'),'err');return false}}
 let pending=null; // import result (memory only)
 
 /* ================= HELPERS ================= */
 const $=s=>document.querySelector(s);
 const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>{if(typeof v==='number')return v;const s=String(v??'').trim().replace(/\s/g,'');if(!s)return 0;const n=s.includes(',')?parseFloat(s.replace(/\./g,'').replace(',','.')):parseFloat(s);return isNaN(n)?0:n};
+/* Turnover: accepts 950000, 950.000, 950.000,00, 950,000 and 950,000.00 */
+const turnoverNum=v=>{const s=String(v??'').replace(/[\s€]/g,'');
+ if(/^\d{1,3}(\.\d{3})+$/.test(s))return Number(s.replace(/\./g,''));
+ if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s))return Number(s.replace(/,/g,''));
+ return num(s)};
 const r2=x=>Math.round((x+Number.EPSILON)*100)/100;
 const loc=()=>({de:'de-DE',en:'en-GB',uk:'uk-UA'})[S.lang]||'de-DE';
-const money=(v,c='EUR')=>new Intl.NumberFormat(loc(),{style:'currency',currency:c||'EUR'}).format(v||0);
-const nfmt=v=>new Intl.NumberFormat(loc(),{maximumFractionDigits:4}).format(v||0);
+const money=(v,c='EUR')=>{
+ try{return new Intl.NumberFormat(loc(),{style:'currency',currency:c||'EUR'}).format(v||0)}
+ catch(e){return new Intl.NumberFormat(loc(),{minimumFractionDigits:2,maximumFractionDigits:2}).format(v||0)+' '+h(c)}};
+const nfmt=v=>new Intl.NumberFormat(loc(),{maximumFractionDigits:6}).format(v||0);
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
-const fmtDate=s=>{if(!s)return'–';const d=new Date(s+'T12:00:00');return isNaN(d)?s:d.toLocaleDateString(loc())};
+const fmtDate=s=>{if(!s)return'–';const d=new Date(s+'T12:00:00');return isNaN(d)?h(s):d.toLocaleDateString(loc())};
 const d8=s=>(s||'').replace(/-/g,'');
 const fromD8=s=>s&&/^\d{8}$/.test(s)?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:(s||'');
 const dec=(n,min=2,max=4)=>{let s=Number(n).toFixed(max);while(s.split('.')[1].length>min&&s.endsWith('0'))s=s.slice(0,-1);if(s.endsWith('.'))s=s.slice(0,-1);return s};
@@ -469,10 +477,13 @@ function sha256js(bytes){
 async function sha256(bytes){try{if(crypto?.subtle){const d=await crypto.subtle.digest('SHA-256',bytes);return[...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('')}}catch(e){}return sha256js(bytes)}
 
 /* ================= CALC & XML (XRechnung 3.0, CII) ================= */
+const DECIMALS=6; // precision of quantity and unit price, identical in calculation and XML
+const exact=v=>Number(num(v).toFixed(DECIMALS));
+const lineNet=l=>r2(exact(l.qty)*exact(l.price));
 function validLines(lines){return(lines||[]).filter(l=>String(l.name||'').trim()&&num(l.qty)>0&&String(l.price).trim()!=='')}
 function calc(lines){
  const g={};let net=0;
- validLines(lines).forEach(l=>{const a=r2(num(l.qty)*num(l.price));net=r2(net+a);const r=num(l.vat);(g[r]=g[r]||{rate:r,base:0,tax:0}).base=r2(g[r].base+a)});
+ validLines(lines).forEach(l=>{const a=lineNet(l);net=r2(net+a);const r=num(l.vat);(g[r]=g[r]||{rate:r,base:0,tax:0}).base=r2(g[r].base+a)});
  let tax=0;Object.values(g).forEach(x=>{x.tax=r2(x.base*x.rate/100);tax=r2(tax+x.tax)});
  return{net,tax,gross:r2(net+tax),groups:Object.values(g).sort((a,b)=>b.rate-a.rate)}}
 const X=s=>h(s);
@@ -499,12 +510,12 @@ function genCII(m){
       <ram:AssociatedDocumentLineDocument><ram:LineID>${i+1}</ram:LineID></ram:AssociatedDocumentLineDocument>
       <ram:SpecifiedTradeProduct><ram:Name>${X(l.name)}</ram:Name></ram:SpecifiedTradeProduct>
       <ram:SpecifiedLineTradeAgreement>
-        <ram:NetPriceProductTradePrice><ram:ChargeAmount>${dec(num(l.price))}</ram:ChargeAmount></ram:NetPriceProductTradePrice>
+        <ram:NetPriceProductTradePrice><ram:ChargeAmount>${dec(exact(l.price),2,DECIMALS)}</ram:ChargeAmount></ram:NetPriceProductTradePrice>
       </ram:SpecifiedLineTradeAgreement>
-      <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${X(l.unit||'C62')}">${dec(num(l.qty),0)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
+      <ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${X(l.unit||'C62')}">${dec(exact(l.qty),0,DECIMALS)}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
       <ram:SpecifiedLineTradeSettlement>
         <ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${cat(r)}</ram:CategoryCode><ram:RateApplicablePercent>${dec(r,0,2)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
-        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${r2(num(l.qty)*num(l.price)).toFixed(2)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
+        <ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${lineNet(l).toFixed(2)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>
       </ram:SpecifiedLineTradeSettlement>
     </ram:IncludedSupplyChainTradeLineItem>`}).join('');
  const taxes=T.groups.map(g=>`
@@ -577,6 +588,7 @@ function parseXML(str){
  const R=doc.documentElement,ln=R.localName;
  if(ln==='CrossIndustryInvoice'){
   const ed=ch(R,'ExchangedDocument'),tr=ch(R,'SupplyChainTradeTransaction');
+  if(!ed||!tr)throw new Error(t('err_xml'));
   const ag=ch(tr,'ApplicableHeaderTradeAgreement'),st=ch(tr,'ApplicableHeaderTradeSettlement'),dl=ch(tr,'ApplicableHeaderTradeDelivery');
   const pty=p=>{if(!p)return{};const a=ch(p,'PostalTradeAddress');const vat=[...p.children].filter(c=>c.localName==='SpecifiedTaxRegistration').map(c=>ch(c,'ID')).find(i=>i&&i.getAttribute('schemeID')==='VA');
    return{name:tx(ch(p,'Name')),street:tx(ch(a,'LineOne')),zip:tx(ch(a,'PostcodeCode')),city:tx(ch(a,'CityName')),country:tx(ch(a,'CountryID')),vatId:tx(vat),email:tx(path(p,'URIUniversalCommunication','URIID'))}};
@@ -636,7 +648,7 @@ async function xmlFromPdf(buf){
   if(/FlateDecode/.test(dict)){if(typeof DecompressionStream!=='undefined')try{text=await inflate(bytes.subarray(start,e))}catch(err){}}
   else if(!/Filter/.test(dict))text=new TextDecoder().decode(bytes.subarray(start,e));
   if(text&&isInv(text)){const i=text.indexOf('<');return text.slice(i).trim()}
-  re.lastIndex=end}
+  re.lastIndex=end+'endstream'.length} // continue after "endstream", which itself contains "stream"
  return null}
 
 /* ================= ICONS ================= */
@@ -695,7 +707,7 @@ function docItem(d){
   <div class="t2">${h(d.partner)} · ${fmtDate(d.issueDate)} · <span class="badge ok">${t(out?'st_sent':'st_received')}</span></div></div>
   <div class="amt">${money(d.gross,d.currency)}<div class="t2">🔒 ${fmtDate(d.retainUntil)}</div></div></div>`}
 function vDash(){
- const dl=deadline(),turn=num(S.company.turnover);
+ const dl=deadline(),turn=turnoverNum(S.company.turnover);
  const duty=!S.company.turnover?t('duty_unknown'):turn>800000?t('duty_over'):t('duty_under');
  const outs=S.docs.filter(d=>d.dir==='out'),ins=S.docs.filter(d=>d.dir==='in');
  const vol=S.docs.reduce((s,d)=>s+(d.gross||0),0);
@@ -767,18 +779,20 @@ function vNew(){
  </div>`}
 function refreshTotals(){
  const d=S.draft;if(!d)return;const T=calc(d.lines);
- d.lines.forEach((l,i)=>{const el=$('#ln'+i);if(el)el.textContent=String(l.price).trim()?money(r2(num(l.qty)*num(l.price))):'–'});
+ d.lines.forEach((l,i)=>{const el=$('#ln'+i);if(el)el.textContent=String(l.price).trim()?money(lineNet(l)):'–'});
  $('#totals').innerHTML=`<div><span>${t('net')}</span><b>${money(T.net)}</b></div>`+T.groups.map(g=>`<div class="muted"><span>${t('vat')} ${nfmt(g.rate)} % ${t('on')} ${money(g.base)}</span><span>${money(g.tax)}</span></div>`).join('')+`<div class="gr"><span>${t('gross')}</span><span>${money(T.gross)}</span></div>`;
  const e=validate(d);
  $('#checks').innerHTML=e.length?e.map(m=>`<li>${h(m)}</li>`).join(''):`<li class="ok">${t('ready')}</li>`;
 }
-function model(d){const{seller,buyer}=parties(d);const notes=[];if(d.type==='389')notes.push(I18N.de.gs_note);if(d.note)notes.push(d.note);return{...d,seller,buyer,notes}}
+function model(d){const{seller,buyer}=parties(d);const notes=[];if(d.type==='389')notes.push(I18N.de.gs_note);if(d.note)notes.push(d.note);return{...d,seller:seller||{},buyer:buyer||{},notes}}
 async function sendDraft(){
  const d=S.draft,e=validate(d);if(e.length){toast(e[0],'err');return}
  const m=model(d),xml=genCII(m),bytes=new TextEncoder().encode(xml),hash=await sha256(bytes),T=calc(d.lines),{p}=parties(d);
+ if(S.draft!==d)return; // already sent by a second click
  const fileName=`${d.number}.xml`;
  S.docs.push({id:uid(),dir:'out',type:d.type,number:d.number,issueDate:d.issueDate,partner:p.name,gross:T.gross,currency:'EUR',xml,orig:b64enc(bytes),fileName,hash,source:'XRechnung CII',storedAt:new Date().toISOString(),retainUntil:`${+d.issueDate.slice(0,4)+8}-12-31`});
- S.seq++;S.draft=null;save();
+ S.seq++;S.draft=null;
+ if(!save()){S.docs.pop();S.seq--;S.draft=d;return} // not stored: keep the draft, save() shows the error
  download(fileName,xml,'application/xml');
  const to=d.type==='389'?p.email:m.buyer.email;
  const a=document.createElement('a');a.href=`mailto:${encodeURIComponent(to||'')}?subject=${encodeURIComponent('E-Rechnung '+d.number)}&body=${encodeURIComponent(t('mail_body',{n:d.number}))}`;a.click();
@@ -827,7 +841,8 @@ async function archivePending(){
  const p=pending.parsed;if(S.docs.some(d=>d.hash===pending.hash)){toast(t('dup'),'err');return}
  const issuer=p.type==='389'?p.buyer:p.seller;
  S.docs.push({id:uid(),dir:'in',type:p.type,number:p.number,issueDate:p.issueDate,partner:issuer.name,gross:p.totals.grand,currency:p.currency,xml:pending.xml,orig:pending.orig,fileName:pending.fileName,hash:pending.hash,source:p.format+(pending.fromPdf?' (PDF/A-3)':''),storedAt:new Date().toISOString(),retainUntil:`${+(p.issueDate||iso(new Date())).slice(0,4)+8}-12-31`});
- save();pending=null;toast(t('archived'),'ok');S.view='docs';S.docTab='in';render()}
+ if(!save()){S.docs.pop();return} // not stored: keep the import open, save() shows the error
+ pending=null;toast(t('archived'),'ok');S.view='docs';S.docTab='in';render()}
 
 /* ---------- Preview ---------- */
 const typeName=c=>({380:t('type_380'),389:t('type_389'),381:t('type_381'),384:'384',326:'326'})[c]||c;
@@ -839,7 +854,7 @@ function previewHTML(p){
  <div class="inv-meta"><span>${t('p_date')}</span><b>${fmtDate(p.issueDate)}</b><span>${t('p_delivery')}</span><b>${fmtDate(p.deliveryDate)}</b>${p.dueDate?`<span>${t('p_due')}</span><b>${fmtDate(p.dueDate)}</b>`:''}</div></div>
  <div class="inv-parties"><div><span class="lbl">${t('p_seller')}</span>${partyHTML(p.seller)}</div><div><span class="lbl">${t('p_buyer')}</span>${partyHTML(p.buyer)}</div></div>
  <div class="tblwrap"><table class="inv-lines"><thead><tr><th>${t('p_pos')}</th><th>${t('l_desc')}</th><th class="r">${t('l_qty')}</th><th class="r">${t('l_price')}</th><th class="r">${t('l_vat')}</th><th class="r">${t('l_net')}</th></tr></thead><tbody>
- ${p.lines.map((l,i)=>`<tr><td>${i+1}</td><td>${h(l.name)}</td><td class="r">${nfmt(l.qty)} ${h((I18N[S.lang]||I18N.de)['u_'+l.unit]||l.unit)}</td><td class="r">${new Intl.NumberFormat(loc(),{minimumFractionDigits:2,maximumFractionDigits:4}).format(l.price)}</td><td class="r">${nfmt(l.vat)} %</td><td class="r">${m(l.net)}</td></tr>`).join('')}
+ ${p.lines.map((l,i)=>`<tr><td>${i+1}</td><td>${h(l.name)}</td><td class="r">${nfmt(l.qty)} ${h((I18N[S.lang]||I18N.de)['u_'+l.unit]||l.unit)}</td><td class="r">${new Intl.NumberFormat(loc(),{minimumFractionDigits:2,maximumFractionDigits:DECIMALS}).format(l.price)}</td><td class="r">${nfmt(l.vat)} %</td><td class="r">${m(l.net)}</td></tr>`).join('')}
  </tbody></table></div>
  <div class="totals"><div><span>${t('net')}</span><b>${m(p.totals.taxBasis||p.totals.lineTotal)}</b></div>
  ${p.taxes.map(x=>`<div class="muted"><span>${t('vat')} ${nfmt(x.rate)} % (${m(x.base)})</span><span>${m(x.amount)}</span></div>`).join('')}
@@ -872,7 +887,7 @@ function vSettings(){
  return`<div class="grid">
  <div class="card"><h2>${t('company')}</h2><div class="grid g3">
   ${[...PF.slice(0,5),['taxNo','c_taxno'],...PF.slice(5)].map(([k,l])=>fld(k,l,c[k],'data-c')).join('')}
-  <label class="f">${t('c_turn')}<input data-c="turnover" inputmode="numeric" value="${h(c.turnover)}" placeholder="${t('ph_turn')}"></label>
+  <label class="f">${t('c_turn')}<input data-c="turnover" inputmode="decimal" value="${h(c.turnover)}" placeholder="${t('ph_turn')}"></label>
  </div><div class="sp"></div><div class="small muted">${vatOk(c.vatId)?'✓':'✕'} ${t('c_vat')} · ${ibanOk(c.iban)?'✓':'✕'} IBAN</div></div>
  <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">${t('partners')}</h2><button class="btn sm pri" data-act="editPartner" data-id="new">+ ${t('p_new')}</button></div>
   ${pe?`<div class="card" style="box-shadow:none;background:#fcfbf8;margin-bottom:12px"><h3>${t(ep==='new'?'p_new':'p_edit')}</h3><div class="sp"></div><div class="grid g3">
@@ -895,7 +910,8 @@ document.addEventListener('click',async e=>{
   case'delLine':S.draft.lines.splice(+b.dataset.i,1);if(!S.draft.lines.length)S.draft.lines.push({name:'',qty:'1',unit:'C62',price:'',vat:'19'});save();render();break;
   case'discard':S.draft=null;save();render();break;
   case'addPartnerQuick':S.view='settings';S.editPartner='new';save();render();break;
-  case'previewXml':{const x=genCII(model(S.draft));openModal(`<div class="mhead"><h3>XRechnung 3.0 · CII</h3><button class="btn sm" data-act="close">✕</button></div><div class="mbody"><pre class="xml">${hiXml(x)}</pre></div>`);break}
+  case'previewXml':{if(!parties(S.draft).p){toast(t('v_partner'),'err');break}
+   const x=genCII(model(S.draft));openModal(`<div class="mhead"><h3>XRechnung 3.0 · CII</h3><button class="btn sm" data-act="close">✕</button></div><div class="mbody"><pre class="xml">${hiXml(x)}</pre></div>`);break}
   case'send':await sendDraft();break;
   case'tab':S.docTab=b.dataset.tab;save();render();break;
   case'open':openDoc(b.dataset.id);break;
@@ -912,7 +928,7 @@ document.addEventListener('click',async e=>{
   case'cancelPartner':S.editPartner=null;render();break;
   case'savePartner':{const o={};document.querySelectorAll('[data-p]').forEach(i=>o[i.dataset.p]=i.value.trim());if(!o.name){toast(t('c_name')+' ?','err');return}
    if(S.editPartner==='new'){o.id=uid();o.country='DE';S.contacts.push(o);if(S.draft&&!S.draft.partnerId)S.draft.partnerId=o.id}else Object.assign(S.contacts.find(x=>x.id===S.editPartner),o);
-   S.editPartner=null;save();toast(t('saved'),'ok');render();break}
+   S.editPartner=null;if(save())toast(t('saved'),'ok');render();break}
   case'delPartner':if(confirm(t('del_q'))){S.contacts=S.contacts.filter(x=>x.id!==b.dataset.id);save();render()}break;
   case'export':download(`e-rechnung-backup-${iso(new Date())}.json`,JSON.stringify(S,null,1),'application/json');break;
   case'importBackup':$('#backupIn').click();break;
@@ -922,12 +938,12 @@ document.addEventListener('input',e=>{
  const el=e.target;
  if(el.dataset.f&&S.draft){S.draft[el.dataset.f]=el.value;
   if(el.dataset.f==='type'){S.draft.number=nextNumber(el.value);save();render();return}
-  if(el.dataset.f==='partnerId'){const p=S.contacts.find(x=>x.id===el.value);if(p&&p.buyerRef)S.draft.buyerRef=p.buyerRef;save();render();return}
+  if(el.dataset.f==='partnerId'){const p=S.contacts.find(x=>x.id===el.value);S.draft.buyerRef=p?.buyerRef||'';save();render();return}
   save();refreshTotals()}
  else if(el.dataset.l!==undefined&&S.draft){S.draft.lines[+el.dataset.l][el.dataset.k]=el.value;save();refreshTotals()}
  else if(el.dataset.c){S.company[el.dataset.c]=el.value;save()}});
 $('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(f)handleFile(f);e.target.value=''});
-$('#backupIn').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{S=Object.assign(defaults(),JSON.parse(await f.text()));if(!LANGS.includes(S.lang))S.lang='de';save();toast(t('imported'),'ok');render()}catch(err){toast(t('err_xml'),'err')}e.target.value=''});
+$('#backupIn').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{S=Object.assign(defaults(),JSON.parse(await f.text()));if(!LANGS.includes(S.lang))S.lang='de';if(save())toast(t('imported'),'ok');render()}catch(err){toast(t('err_xml'),'err')}e.target.value=''});
 ['dragover','dragenter'].forEach(ev=>document.addEventListener(ev,e=>{const d=e.target.closest?.('#drop');if(d){e.preventDefault();d.classList.add('over')}}));
 ['dragleave','drop'].forEach(ev=>document.addEventListener(ev,e=>{const d=e.target.closest?.('#drop');if(d){e.preventDefault();d.classList.remove('over');if(ev==='drop'&&e.dataTransfer.files[0])handleFile(e.dataTransfer.files[0])}}));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
