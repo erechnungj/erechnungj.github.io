@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>E-Rechnung – Tests</title>
-<meta name="description" content="Automated browser tests for the E-Rechnung app: XRechnung 3.0 XML creation, CII and UBL parsing, ZUGFeRD PDF import, VAT calculation, validation, archive integrity and settings.">
+<meta name="description" content="Automated browser tests for the E-Rechnung app: XRechnung 3.0 XML creation, CII and UBL parsing, ZUGFeRD PDF import and export, VAT calculation, validation, archive integrity, confirmation dialog, layout and settings.">
 <meta name="author" content="Yuliya Kolesnikova">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0f5c57">
@@ -39,7 +39,7 @@ iframe{width:100%;height:480px;border:1px solid var(--line);border-radius:10px;b
 <body>
 <main>
 <h1>E-Rechnung – Tests</h1>
-<div class="muted">The app runs in an isolated frame with fake storage. Your saved invoices are not touched.</div>
+<div class="muted">The app runs in an isolated frame with fake storage and a fake PDF library (pdfmake is not loaded from the internet). Your saved invoices are not touched.</div>
 
 <div class="card" id="drop">
   <b>Drop the app's HTML file here</b><br><br>
@@ -72,13 +72,13 @@ function hook(){
     setItem(k,v){if(this.full)throw new Error('QuotaExceededError');store[k]=String(v)},
     removeItem(k){delete store[k]},clear(){for(const k in store)delete store[k]}};
   Object.defineProperty(window,'localStorage',{value:window.__ls,configurable:true});
-  window.__errors=[];window.__clicks=[];window.__blobs=[];window.__confirm=true;window.__prints=0;window.__now=null;
+  window.__errors=[];window.__clicks=[];window.__blobs=[];window.__confirm=true;window.__confirmCalls=0;window.__prints=0;window.__now=null;
   addEventListener('error',e=>window.__errors.push(e.message));
   addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));
   HTMLAnchorElement.prototype.click=function(){window.__clicks.push({href:this.href,download:this.download})};
   URL.createObjectURL=b=>{window.__blobs.push(b);return'blob:test'};
   URL.revokeObjectURL=()=>{};
-  window.confirm=()=>window.__confirm;
+  window.confirm=()=>{window.__confirmCalls++;return window.__confirm}; // the app must not use it any more
   window.print=()=>{window.__prints++};
   const Real=Date;
   window.Date=class extends Real{
@@ -94,6 +94,7 @@ const $=s=>doc.querySelector(s);
 const assert=(c,m='Condition is false')=>{if(!c)throw new Error(m)};
 const eq=(a,b,m='')=>{const x=JSON.stringify(a),y=JSON.stringify(b);if(x!==y)throw new Error(`${m?m+': ':''}expected ${y}, got ${x}`)};
 const throws=(f,m)=>{let ok=false;try{f()}catch(e){ok=true}assert(ok,m||'Expected an error')};
+const tick=()=>new Promise(r=>setTimeout(r,0));
 async function waitFor(f,m='condition'){
   const end=performance.now()+3000;
   while(performance.now()<end){if(f())return;await new Promise(r=>setTimeout(r,15))}
@@ -101,9 +102,14 @@ async function waitFor(f,m='condition'){
 }
 const click=s=>{const e=$(s);assert(e,'Element not found: '+s);e.click()};
 function type(s,v){const e=$(s);assert(e,'Element not found: '+s);e.value=v;e.dispatchEvent(new win.Event('input',{bubbles:true}))}
+const key=(k,o={})=>doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:k,bubbles:true,...o}));
 const go=v=>{S().view=v;app('render()')};
 const enc=s=>new TextEncoder().encode(s);
+const latin1=u8=>{let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return s};
+/* Reads the offset after the LAST "startxref" (the one right before the final %%EOF) */
+const lastStartxref=s=>{const m=s.match(/startxref\s+(\d+)\s+%%EOF\s*$/);assert(m,'trailer does not end with "startxref <offset> %%EOF"');return +m[1]};
 const file=(data,name)=>new win.File([data],name);
+const downloads=()=>win.__clicks.filter(c=>c.download).map(c=>c.download);
 const model=(o={})=>({type:'380',number:'RE-TEST-1',issueDate:'2026-03-10',deliveryDate:'2026-03-09',dueDate:'2026-03-24',
   buyerRef:'REF-1',notes:['Hinweis'],seller:{...S().company},buyer:{...S().contacts[0]},
   lines:[{name:'Weizen',qty:'10',unit:'TNE',price:'200,50',vat:'7'},{name:'Beratung',qty:'2,5',unit:'HUR',price:'80',vat:'19'}],...o});
@@ -121,6 +127,32 @@ async function pdf(streams){
   streams.forEach((s,i)=>parts.push(`${i+1} 0 obj\n<</Length ${s.data.length}${s.flate?'/Filter/FlateDecode':''}>>\nstream\n`,s.data,'\nendstream\nendobj\n'));
   parts.push('%%EOF');
   return new Blob(parts).arrayBuffer();
+}
+/* Minimal PDF in the format pdfkit/pdfmake writes: plain dictionaries, classic xref table, trailer */
+function basePdf({names=true}={}){
+  const objs=names
+    ?['<<\n/Type /Catalog\n/Pages 2 0 R\n/Names 3 0 R\n>>','<<\n/Type /Pages\n/Kids []\n/Count 0\n>>','<<\n/Dests <<\n/Names [\n]\n>>\n>>']
+    :['<<\n/Type /Catalog\n/Pages 2 0 R\n>>','<<\n/Type /Pages\n/Kids []\n/Count 0\n>>'];
+  let s='%PDF-1.3\n%\xFF\xFF\xFF\xFF\n';const offs=[];
+  objs.forEach((o,i)=>{offs.push(s.length);s+=`${i+1} 0 obj\n${o}\nendobj\n`});
+  const xref=s.length;
+  s+=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+offs.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('');
+  s+=`trailer\n<<\n/Size ${objs.length+1}\n/Root 1 0 R\n/ID [<abcd> <abcd>]\n>>\nstartxref\n${xref}\n%%EOF\n`;
+  return Uint8Array.from(s,c=>c.charCodeAt(0));
+}
+/* Fake pdfmake: records the document definitions and returns the minimal PDF */
+function fakePdfMake(opts){
+  const calls=[];
+  win.pdfMake={createPdf(def){calls.push(def);return{getBuffer(cb){cb(basePdf(opts))}}}};
+  return calls;
+}
+/* Confirmation dialog */
+const dlgOpen=()=>$('#dlg').classList.contains('on');
+async function answer(yes){
+  await waitFor(dlgOpen,'confirm dialog');
+  click(yes?'#dlgYes':'#dlgNo');
+  await waitFor(()=>!dlgOpen(),'dialog to close');
+  await tick();
 }
 const ubl=credit=>{
   const root=credit?'CreditNote':'Invoice',line=credit?'CreditNoteLine':'InvoiceLine',qty=credit?'CreditedQuantity':'InvoicedQuantity';
@@ -253,7 +285,7 @@ test('Wrong VAT amount is detected',()=>{
   eq(app('checkParsed')(app('parseXML')(x))[1].ok,false);
 });
 
-group='ZUGFeRD PDF';
+group='ZUGFeRD PDF import';
 test('Uncompressed XML is found',async()=>{
   const x=await app('xmlFromPdf')(await pdf([{data:enc(cii())}]));
   eq(app('parseXML')(x).number,'RE-TEST-1');
@@ -268,6 +300,109 @@ bug('XML is found after another PDF stream','In xmlFromPdf, change re.lastIndex=
     {data:await deflate(enc('BT (Page content) Tj ET')),flate:true},
     {data:await deflate(enc(cii())),flate:true}]));
   assert(x,'No XML found');eq(app('parseXML')(x).number,'RE-TEST-1');
+});
+
+group='ZUGFeRD PDF export';
+test('Incremental update keeps the original bytes and links /Prev',()=>{
+  const base=basePdf(),x=cii(),out=app('embedXml')(base,x,app('parseXML')(x));
+  assert(out.length>base.length,'nothing appended');
+  eq([...out.subarray(0,base.length)],[...base],'original bytes changed');
+  const s=latin1(out),prev=lastStartxref(latin1(base));
+  assert(s.slice(base.length).includes(`/Prev ${prev}`),'/Prev does not point to the original xref');
+  assert(s.endsWith('%%EOF\n'),'missing %%EOF');
+});
+test('Every new xref offset points to its object',()=>{
+  const base=basePdf(),x=cii(),out=app('embedXml')(base,x,app('parseXML')(x)),s=latin1(out);
+  const sx=lastStartxref(s);
+  assert(sx>=base.length,`startxref ${sx} does not point into the appended update`);
+  assert(s.startsWith('xref\n',sx),`startxref ${sx} does not point to "xref"`);
+  const sec=s.slice(sx,s.indexOf('trailer',sx));
+  const ents=[...sec.matchAll(/(\d+) 1\n(\d{10}) (\d{5}) n \n/g)];
+  assert(ents.length>=5,`expected ≥5 entries, got ${ents.length}`);
+  eq(new Set(ents.map(e=>e[1])).size,ents.length,'object listed twice in the update');
+  for(const[,id,off,g]of ents)assert(s.startsWith(`${id} ${+g} obj`,+off),`offset of object ${id} is wrong`);
+  assert(s.startsWith('xref\n',lastStartxref(latin1(base))),'original xref is no longer reachable');
+});
+test('Catalog, attachment and XMP metadata are written',()=>{
+  const x=cii(),s=latin1(app('embedXml')(basePdf(),x,app('parseXML')(x)));
+  for(const k of ['/Type /EmbeddedFile','/Subtype /text#2Fxml','/Type /Filespec','/AFRelationship /Alternative','(xrechnung.xml)','/AF [','/Metadata ','/Version /1.7','/Type /Metadata',
+    '<fx:DocumentFileName>xrechnung.xml</fx:DocumentFileName>','<fx:ConformanceLevel>XRECHNUNG</fx:ConformanceLevel>','<fx:DocumentType>INVOICE</fx:DocumentType>'])
+    assert(s.includes(k),'missing: '+k);
+  assert(!/pdfaid/.test(s),'must not claim PDF/A conformance');
+});
+test('Existing /Names entries are kept and /Size is correct',()=>{
+  const x=cii(),s=latin1(app('embedXml')(basePdf(),x,app('parseXML')(x)));
+  const tail=s.slice(s.lastIndexOf('\n3 0 obj'));
+  assert(/\/Dests/.test(tail)&&/\/EmbeddedFiles/.test(tail),'Names object lost entries');
+  assert(/\/Size 7\n/.test(s.slice(s.lastIndexOf('trailer'))),'wrong /Size');
+});
+test('Catalog without /Names gets a new Names object',()=>{
+  const x=cii(),s=latin1(app('embedXml')(basePdf({names:false}),x,app('parseXML')(x)));
+  const cat=s.slice(s.lastIndexOf('\n1 0 obj'));
+  assert(/\/Names 6 0 R/.test(cat),'catalog does not reference the new Names object');
+  assert(/\n6 0 obj\n<<\n\/EmbeddedFiles/.test(s),'new Names object missing');
+  assert(/\/Size 7\n/.test(s.slice(s.lastIndexOf('trailer'))),'wrong /Size');
+});
+test('UBL uses a Data relationship and no Factur-X metadata',()=>{
+  const x=ubl(false),s=latin1(app('embedXml')(basePdf(),x,app('parseXML')(x)));
+  assert(s.includes('(invoice-ubl.xml)')&&s.includes('/AFRelationship /Data'));
+  assert(!s.includes('fx:DocumentType'),'Factur-X metadata must not be written for UBL');
+});
+test('Embedded XML is read back unchanged',async()=>{
+  const x=cii(),out=app('embedXml')(basePdf(),x,app('parseXML')(x));
+  eq(await app('xmlFromPdf')(out.buffer),x.trim());
+});
+test('hybridPdf builds the PDF from the parsed XML',async()=>{
+  const calls=fakePdfMake(),x=cii(),out=await app('hybridPdf')(x);
+  eq(calls.length,1);
+  const def=JSON.stringify(calls[0]);
+  for(const k of ['RE-TEST-1','Weizen','Beratung',S().company.name])assert(def.includes(k),'PDF content misses '+k);
+  assert(calls[0].info.title.includes('RE-TEST-1'),'PDF title');
+  eq(typeof calls[0].footer,'function');
+  eq(await app('xmlFromPdf')(out.buffer),x.trim());
+});
+test('Missing pdfmake shows an error and downloads nothing',async()=>{
+  draft();go('new');click('[data-act="draftPdf"]');
+  await waitFor(()=>$('#toast').textContent===app('t')('pdf_lib'),'pdf_lib message');
+  assert($('#toast').classList.contains('err'));eq(downloads(),[]);
+});
+test('ZUGFeRD-PDF button downloads a PDF of the draft',async()=>{
+  fakePdfMake();draft();go('new');click('[data-act="draftPdf"]');
+  await waitFor(()=>downloads().includes('RE-TEST-1.pdf'),'PDF download');
+  const b=win.__blobs.at(-1);eq(b.type,'application/pdf');
+  const x=await app('xmlFromPdf')(await b.arrayBuffer());
+  eq(app('parseXML')(x).number,'RE-TEST-1');
+  eq($('#toast').textContent,app('t')('pdf_ok'));
+  eq(S().docs.length,0,'creating a PDF must not archive');
+});
+test('Document dialog exports a PDF from the archived XML',async()=>{
+  draft();await app('sendDraft()');fakePdfMake();win.__clicks.length=0;
+  click('.item[data-act="open"]');click('[data-act="pdf"]');
+  await waitFor(()=>downloads().includes('RE-TEST-1.pdf'),'PDF download');
+  eq(await app('xmlFromPdf')(await win.__blobs.at(-1).arrayBuffer()),S().docs[0].xml.trim());
+});
+test('Send with the PDF option downloads XML, then PDF, then opens the email',async()=>{
+  fakePdfMake();S().sendPdf=true;draft();await app('sendDraft()');
+  eq(downloads(),['RE-TEST-1.xml','RE-TEST-1.pdf']);
+  assert(win.__clicks.at(-1).href.startsWith('mailto:'),'email not opened last');
+  eq(S().docs.length,1);
+});
+test('Send still archives when the PDF cannot be created',async()=>{
+  S().sendPdf=true;draft();await app('sendDraft()');
+  eq(S().docs.length,1);eq(downloads(),['RE-TEST-1.xml']);
+  eq($('#toast').textContent,app('t')('pdf_lib'));
+});
+test('PDF option is saved',()=>{
+  go('new');const c=$('[data-pref="sendPdf"]');assert(c,'checkbox missing');
+  c.checked=true;c.dispatchEvent(new win.Event('input',{bubbles:true}));
+  eq(JSON.parse(win.__ls.getItem('einvoice.state.v1')).sendPdf,true);
+});
+test('Generated PDF is accepted by Receive',async()=>{
+  const x=cii(),out=app('embedXml')(basePdf(),x,app('parseXML')(x));
+  await app('handleFile')(file(out,'RE-TEST-1.pdf'));
+  const p=app('pending');assert(p,'not imported');
+  eq([p.fromPdf,p.parsed.number],[true,'RE-TEST-1']);
+  await app('archivePending()');eq(S().docs[0].source,'UN/CEFACT CII (PDF/A-3)');
 });
 
 group='Creating and sending';
@@ -312,6 +447,12 @@ test('Send archives, downloads and opens an email',async()=>{
   assert(win.__clicks[1].href.startsWith('mailto:'));
   eq(await win.__blobs[0].text(),d.xml,'download differs from archive');
 });
+test('A second click while sending does not throw or send twice',async()=>{
+  draft();go('new');click('#sendBtn');click('#sendBtn');
+  await waitFor(()=>S().docs.length===1&&S().view==='docs','archived invoice');
+  await new Promise(r=>setTimeout(r,50));
+  eq(S().docs.length,1);eq(win.__errors,[]);
+});
 test('Invalid draft is not sent',async()=>{draft({number:''});await app('sendDraft()');eq(S().docs.length,0);eq(win.__clicks.length,0)});
 test('Duplicate number is rejected',async()=>{
   draft();await app('sendDraft()');
@@ -332,6 +473,7 @@ bug('XML preview works without a partner','Before previewing, check that a partn
 bug('Full storage is not reported as success','Let save() return true/false. If it returns false, undo the archive entry, keep the draft and skip the success message.',async()=>{
   draft();win.__ls.full=true;await app('sendDraft()');
   assert(!$('#toast').classList.contains('ok'),'Success message shown although nothing was saved');
+  eq(S().docs.length,0,'archive entry not undone');assert(S().draft,'draft lost');
 });
 
 group='Receiving and archive';
@@ -370,13 +512,99 @@ test('Integrity check detects changes',async()=>{
 test('Escape closes the document',async()=>{
   draft();await app('sendDraft()');click('.item[data-act="open"]');
   assert($('#modal').classList.contains('on'));
-  doc.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  key('Escape');
   assert(!$('#modal').classList.contains('on'));
 });
 bug('Invalid currency code does not break the preview','In money(), catch the Intl error and fall back to number plus currency text, or reject the code in parseXML.',async()=>{
   const x=cii().replace('<ram:InvoiceCurrencyCode>EUR<','<ram:InvoiceCurrencyCode>EURO<');
   await app('handleFile')(file(x,'x.xml'));
   app('render()');
+});
+
+group='Confirmation dialog';
+test('Partner is deleted only after confirmation',async()=>{
+  go('settings');const name=S().contacts[0].name;
+  click('[data-act="delPartner"]');
+  await waitFor(dlgOpen,'confirm dialog');
+  eq($('#dlgT').textContent,app('t')('del_t'));
+  assert($('#dlgM').textContent.includes(name),'message does not name the partner');
+  await answer(false);eq(S().contacts.length,2,'deleted after Cancel');
+  click('[data-act="delPartner"]');await answer(true);
+  eq(S().contacts.length,1);eq($('#toast').textContent,app('t')('deleted'));
+});
+test('Reset needs confirmation',async()=>{
+  draft();await app('sendDraft()');
+  S().company.name='Keep';go('settings');
+  click('[data-act="reset"]');await waitFor(dlgOpen,'confirm dialog');
+  eq($('#dlgT').textContent,app('t')('reset_t'));
+  eq($('#dlgM').textContent,app('t')('reset_q',{d:1}));
+  await answer(false);eq(S().company.name,'Keep');eq(S().docs.length,1);
+  click('[data-act="reset"]');await answer(true);
+  eq(S().company.name,app('defaults()').company.name);eq(S().docs.length,0);
+  eq($('#toast').textContent,app('t')('reset_done'));
+});
+test('Native confirm() is no longer used',async()=>{
+  go('settings');click('[data-act="delPartner"]');await answer(true);
+  click('[data-act="reset"]');await answer(false);
+  eq(win.__confirmCalls,0);
+});
+test('Destructive dialog focuses Cancel and uses the danger style',async()=>{
+  go('settings');click('[data-act="delPartner"]');await waitFor(dlgOpen,'confirm dialog');
+  eq(doc.activeElement?.id,'dlgNo');
+  assert($('#dlgYes').classList.contains('del'),'confirm button not red');
+  assert(!$('#dlgI').classList.contains('info'),'icon not in warning style');
+  await answer(false);
+});
+test('Non-destructive dialog focuses the primary button',async()=>{
+  const p=app('ask({title:"Info",danger:false})');
+  await waitFor(dlgOpen,'dialog');
+  eq(doc.activeElement?.id,'dlgYes');
+  assert($('#dlgYes').classList.contains('pri'));assert($('#dlgI').classList.contains('info'));
+  assert($('#dlgM').hidden,'empty message must be hidden');
+  click('#dlgYes');eq(await p,true);
+});
+test('Tab keeps the focus inside the dialog',async()=>{
+  const p=app('ask({title:"x"})');await waitFor(dlgOpen,'dialog');
+  key('Tab');eq(doc.activeElement?.id,'dlgYes');
+  key('Tab');eq(doc.activeElement?.id,'dlgNo');
+  key('Tab',{shiftKey:true});eq(doc.activeElement?.id,'dlgYes');
+  click('#dlgNo');eq(await p,false);
+});
+test('Escape closes only the dialog, not the document behind it',async()=>{
+  draft();await app('sendDraft()');click('.item[data-act="open"]');
+  const p=app('ask({title:"x"})');await waitFor(dlgOpen,'dialog');
+  key('Escape');
+  eq(await p,false);assert(!dlgOpen(),'dialog still open');
+  assert($('#modal').classList.contains('on'),'document dialog was closed too');
+});
+test('Clicking the backdrop cancels',async()=>{
+  go('settings');click('[data-act="delPartner"]');await waitFor(dlgOpen,'confirm dialog');
+  $('#dlg').click();await waitFor(()=>!dlgOpen(),'dialog to close');await tick();
+  eq(S().contacts.length,2);
+});
+test('Dialog sets aria attributes',async()=>{
+  const box=$('#dlg .dbox');
+  eq([box.getAttribute('role'),box.getAttribute('aria-modal')],['alertdialog','true']);
+  eq($('#dlg').getAttribute('aria-hidden'),'true');
+  const p=app('ask({title:"x"})');await waitFor(dlgOpen,'dialog');
+  eq($('#dlg').getAttribute('aria-hidden'),null);
+  click('#dlgNo');await p;eq($('#dlg').getAttribute('aria-hidden'),'true');
+});
+test('Deleting the selected partner clears it from the draft',async()=>{
+  const id=S().contacts[0].id;draft({partnerId:id});go('settings');
+  click(`[data-act="delPartner"][data-id="${id}"]`);await answer(true);
+  eq([S().draft.partnerId,S().draft.buyerRef],['','']);
+});
+test('Reset keeps the interface language',async()=>{
+  S().lang='uk';go('settings');click('[data-act="reset"]');await answer(true);
+  const U=app('I18N').uk;
+  eq(S().lang,'uk','language in state');
+  eq(doc.documentElement.lang,'uk','<html lang>');
+  // Reset returns to the default view; its title must be in Ukrainian
+  eq($('#title').textContent,U['t_'+S().view],'page title');
+  eq($('.navbtn[data-v="settings"] span').textContent,U.nav_settings,'navigation label');
+  eq($('#toast').textContent,U.reset_done,'success message');
+  eq(JSON.parse(win.__ls.getItem('einvoice.state.v1')||'{"lang":"uk"}').lang,'uk','saved language');
 });
 
 group='Deadlines and settings';
@@ -401,10 +629,6 @@ test('Partner can be created',()=>{
   $('[data-p="name"]').value='Neuer Hof';click('[data-act="savePartner"]');
   eq(S().contacts.at(-1).name,'Neuer Hof');eq(S().contacts.length,3);
 });
-test('Partner is deleted only after confirmation',()=>{
-  go('settings');win.__confirm=false;click('[data-act="delPartner"]');eq(S().contacts.length,2);
-  win.__confirm=true;click('[data-act="delPartner"]');eq(S().contacts.length,1);
-});
 test('Backup can be exported and imported',async()=>{
   S().company.name='Backup GmbH';go('settings');click('[data-act="export"]');
   const json=await win.__blobs[0].text();
@@ -413,9 +637,30 @@ test('Backup can be exported and imported',async()=>{
   $('#backupIn').files=dt.files;$('#backupIn').dispatchEvent(new win.Event('change'));
   await waitFor(()=>S().company.name==='Backup GmbH','backup import');
 });
-test('Reset needs confirmation',()=>{
-  S().company.name='Keep';go('settings');win.__confirm=false;click('[data-act="reset"]');eq(S().company.name,'Keep');
-  win.__confirm=true;click('[data-act="reset"]');eq(S().company.name,app('defaults()').company.name);
+
+group='Layout';
+test('Note field uses .span2 instead of an inline two-column span',()=>{
+  go('new');const n=$('[data-f="note"]').closest('label');
+  assert(n.classList.contains('span2'),'.span2 missing');
+  assert(!/grid-column/.test(n.getAttribute('style')||''),'inline grid-column breaks the phone layout');
+});
+test('Action bar contains all create actions',()=>{
+  go('new');const a=$('.actions');assert(a,'.actions missing');
+  for(const k of ['discard','previewXml','draftPdf','send'])assert(a.querySelector(`[data-act="${k}"]`),k+' missing');
+});
+test('Invoice preview cells carry labels for the phone view',async()=>{
+  await app('loadSample()');
+  const cells=[...doc.querySelectorAll('#view .inv-lines td[data-l]')];
+  eq(cells.length,3*4,'labelled cells');
+  assert(cells.every(c=>c.dataset.l.trim()),'empty label');
+  assert(doc.querySelector('#view .inv-lines td.c-name')&&doc.querySelector('#view .inv-lines td.c-net'));
+});
+test('Navigation and icon buttons have accessible labels',()=>{
+  go('new');
+  for(const b of doc.querySelectorAll('.navbtn,.iconbtn'))assert(b.getAttribute('aria-label'),'missing aria-label: '+b.outerHTML.slice(0,60));
+});
+test('Viewport allows safe-area layout',()=>{
+  assert(/viewport-fit=cover/.test(doc.querySelector('meta[name="viewport"]').content),'viewport-fit=cover missing');
 });
 
 /* ---------- runner ---------- */
@@ -424,14 +669,17 @@ function loadApp(){
     const f=document.createElement('iframe');f.title='App under test';
     const timer=setTimeout(()=>rej(new Error('App did not load')),10000);
     f.onload=()=>{clearTimeout(timer);win=f.contentWindow;doc=f.contentDocument;res()};
-    f.srcdoc=source.replace(/<head[^>]*>/i,m=>m+`<script>(${hook})()<\/script>`);
+    f.srcdoc=source
+      .replace(/<script\b[^>]*\bsrc=["'][^"']*pdfmake[^"']*["'][^>]*>\s*<\/script>/gi,'') // tests use a fake pdfMake, no network
+      .replace(/<head[^>]*>/i,m=>m+`<script>(${hook})()<\/script>`);
     q('#host').replaceChildren(f);
   });
 }
 function resetApp(){
-  win.__ls.full=false;win.__ls.clear();win.__now=null;win.__confirm=true;
+  win.__ls.full=false;win.__ls.clear();win.__now=null;win.__confirm=true;win.__confirmCalls=0;
   win.__clicks.length=win.__blobs.length=0;
-  app('S=defaults();pending=null;closeModal();render()');
+  delete win.pdfMake;
+  app('if(typeof dlgState!=="undefined"&&dlgState)dlgState.done(false);S=defaults();pending=null;closeModal();render()');
   $('#toast').className='';$('#toast').textContent='';
 }
 function show(r){
