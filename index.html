@@ -121,11 +121,15 @@ textarea{resize:vertical;min-height:64px}
 .chk input{width:18px;height:18px;padding:0;flex:none;accent-color:var(--brand)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--surface);padding:10px 16px;border-radius:12px;cursor:pointer;font-weight:650;font-size:14.5px;transition:.15s;white-space:nowrap}
 .btn:hover{border-color:var(--brand)}
+.btn:focus-visible{outline:3px solid rgba(15,92,87,.35);outline-offset:2px}
 .btn:disabled{opacity:.6;cursor:progress}
 .btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn.pri:hover{background:var(--brand-2)}
 .btn.gold{background:var(--accent);border-color:var(--accent);color:#2b1d00}
 .btn.danger{color:var(--err)}
+.btn.del{background:var(--err);border-color:var(--err);color:#fff}
+.btn.del:hover{background:#a5301f;border-color:#a5301f}
+.btn.del:focus-visible{outline-color:rgba(192,57,43,.4)}
 .btn.sm{padding:6px 11px;font-size:13px;border-radius:10px;min-height:34px}
 .btn svg{width:18px;height:18px;fill:currentColor;flex:none}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -183,6 +187,20 @@ pre.xml .tg{color:#7fd1c7}pre.xml .at{color:#e0a526}pre.xml .vl{color:#f2d394}
 .mhead h3{margin:0;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .mbody{padding:16px 18px;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .mfoot{padding:12px 18px;background:var(--surface);border-top:1px solid var(--line)}
+/* CONFIRM DIALOG */
+#dlg{position:fixed;inset:0;background:rgba(10,25,28,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:150;backdrop-filter:blur(3px)}
+#dlg.on{display:flex;animation:dlgFade .15s ease-out}
+.dbox{background:var(--surface);border-radius:20px;max-width:420px;width:100%;padding:24px 22px 20px;box-shadow:0 20px 60px rgba(0,0,0,.3);text-align:center;animation:dlgPop .18s ease-out}
+.dic{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;margin:0 auto 14px;background:var(--err-soft);color:var(--err)}
+.dic.info{background:var(--brand-soft);color:var(--brand)}
+.dic svg{width:28px;height:28px;fill:currentColor}
+.dbox h3{margin:0 0 8px;font-size:18px;letter-spacing:-.2px}
+.dbox p{margin:0 0 20px;color:var(--muted);font-size:14.5px;line-height:1.5;overflow-wrap:anywhere}
+.drow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.drow .btn{white-space:normal;line-height:1.2;min-height:46px}
+@keyframes dlgFade{from{opacity:0}}
+@keyframes dlgPop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@media (prefers-reduced-motion:reduce){#dlg.on,.dbox{animation:none}}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(30px);background:var(--ink);color:#fff;padding:12px 18px;border-radius:12px;opacity:0;transition:.25s;z-index:200;max-width:min(92vw,520px);font-size:14px;pointer-events:none}
 #toast.on{opacity:1;transform:translateX(-50%)}
 #toast.err{background:var(--err)}#toast.ok{background:var(--ok)}
@@ -298,6 +316,10 @@ pre.xml .tg{color:#7fd1c7}pre.xml .at{color:#e0a526}pre.xml .vl{color:#f2d394}
   .mfoot .btn{width:100%;padding:10px 8px;font-size:13.5px;white-space:normal;line-height:1.15;min-height:44px}
   .mfoot .btn.pri{grid-column:1/-1}
   pre.xml{max-height:none}
+  /* confirm dialog → bottom sheet */
+  #dlg{padding:0;align-items:flex-end}
+  .dbox{max-width:none;border-radius:20px 20px 0 0;padding:22px 18px calc(18px + env(safe-area-inset-bottom))}
+  @keyframes dlgPop{from{transform:translateY(40px)}}
 }
 
 /* Landscape phones (low height) */
@@ -314,6 +336,7 @@ pre.xml .tg{color:#7fd1c7}pre.xml .at{color:#e0a526}pre.xml .vl{color:#f2d394}
   .infos{display:grid;overflow:visible;margin:0;padding:0}
   .mbox{max-height:calc(100vh - 16px)}#modal{padding:8px}
   .actions{position:sticky;bottom:8px;z-index:30;background:rgba(255,255,255,.96);border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:0 -6px 24px rgba(15,40,40,.12)}
+  .dbox{padding:18px 20px 16px}.dic{width:44px;height:44px;margin-bottom:10px}.dbox p{margin-bottom:14px}
   #toast{bottom:14px}
 }
 @media print{
@@ -342,7 +365,15 @@ pre.xml .tg{color:#7fd1c7}pre.xml .at{color:#e0a526}pre.xml .vl{color:#f2d394}
   </main>
 </div>
 <div id="modal"><div class="mbox" id="mbox"></div></div>
-<div id="toast"></div>
+<div id="dlg" aria-hidden="true">
+  <div class="dbox" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" aria-describedby="dlgM">
+    <div class="dic" id="dlgI"></div>
+    <h3 id="dlgT"></h3>
+    <p id="dlgM"></p>
+    <div class="drow"><button type="button" class="btn" id="dlgNo"></button><button type="button" class="btn" id="dlgYes"></button></div>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="fileIn" accept=".xml,.pdf,application/xml,text/xml,application/pdf" hidden>
 <input type="file" id="backupIn" accept=".json,application/json" hidden>
 
@@ -395,8 +426,10 @@ de:{
  err_noxml:"Im PDF wurde keine eingebettete E-Rechnung (XML) gefunden. Ein reines PDF ist keine E-Rechnung.",err_xml:"Datei ist keine gültige XRechnung/ZUGFeRD (CII oder UBL).",
  too_big:"Original zu groß für den Browser-Speicher – nur die XML wird archiviert.",
  company:"Eigenes Unternehmen",c_name:"Firmenname",c_street:"Straße & Nr.",c_zip:"PLZ",c_city:"Ort",c_vat:"USt-IdNr.",c_taxno:"Steuernummer",c_contact:"Ansprechpartner",c_phone:"Telefon",c_email:"E-Mail (Rechnungsadresse)",c_iban:"IBAN",c_bic:"BIC",c_turn:"Gesamtumsatz 2026 (€)",ph_turn:"z. B. 950000",
- partners:"Geschäftspartner",p_new:"Neuer Partner",p_edit:"Partner bearbeiten",p_ref:"Käuferreferenz (Standard)",save:"Speichern",cancel:"Abbrechen",edit:"Bearbeiten",del:"Löschen",
- backup:"Datensicherung",export:"Export (JSON)",import:"Import",reset:"Alles zurücksetzen",reset_q:"Wirklich alle lokalen Daten löschen?",del_q:"Partner löschen?",
+ partners:"Geschäftspartner",p_new:"Neuer Partner",p_edit:"Partner bearbeiten",p_ref:"Käuferreferenz (Standard)",save:"Speichern",cancel:"Abbrechen",edit:"Bearbeiten",del:"Löschen",ok:"OK",
+ backup:"Datensicherung",export:"Export (JSON)",import:"Import",reset:"Alles zurücksetzen",
+ reset_t:"Alle Daten zurücksetzen?",reset_q:"Firmendaten, Geschäftspartner, Entwurf und {d} archivierte Belege werden aus diesem Browser gelöscht. Das kann nicht rückgängig gemacht werden – exportieren Sie vorher eine Sicherung.",reset_ok:"Alles löschen",reset_done:"Alle Daten wurden zurückgesetzt.",
+ del_t:"Partner löschen?",del_q:"„{n}“ wird aus Ihren Geschäftspartnern entfernt. Bereits archivierte Belege bleiben unverändert.",deleted:"Partner gelöscht.",
  storage_note:"Hinweis: Der Browser-Speicher ist kein revisionssicheres (GoBD-)Archiv. Laden Sie die XML-Originale regelmäßig herunter und legen Sie sie in Ihrem Archivsystem ab.",
  saved:"Gespeichert.",imported:"Daten importiert.",storage_full:"Speicher voll – bitte Daten exportieren.",
  p_seller:"Verkäufer / Leistender",p_buyer:"Käufer / Leistungsempfänger",p_date:"Datum",p_delivery:"Leistung",p_due:"Fällig",p_vatid:"USt-IdNr.",p_pos:"Pos.",
@@ -453,8 +486,10 @@ en:{
  err_noxml:"No embedded e-invoice (XML) found in the PDF. A plain PDF is not an e-invoice.",err_xml:"File is not a valid XRechnung/ZUGFeRD (CII or UBL).",
  too_big:"Original too large for browser storage – only the XML is archived.",
  company:"Your company",c_name:"Company name",c_street:"Street & no.",c_zip:"Postcode",c_city:"City",c_vat:"VAT ID (USt-IdNr.)",c_taxno:"Tax number",c_contact:"Contact person",c_phone:"Phone",c_email:"Email (invoice address)",c_iban:"IBAN",c_bic:"BIC",c_turn:"Total turnover 2026 (€)",ph_turn:"e.g. 950000",
- partners:"Business partners",p_new:"New partner",p_edit:"Edit partner",p_ref:"Buyer reference (default)",save:"Save",cancel:"Cancel",edit:"Edit",del:"Delete",
- backup:"Backup",export:"Export (JSON)",import:"Import",reset:"Reset everything",reset_q:"Really delete all local data?",del_q:"Delete partner?",
+ partners:"Business partners",p_new:"New partner",p_edit:"Edit partner",p_ref:"Buyer reference (default)",save:"Save",cancel:"Cancel",edit:"Edit",del:"Delete",ok:"OK",
+ backup:"Backup",export:"Export (JSON)",import:"Import",reset:"Reset everything",
+ reset_t:"Reset all data?",reset_q:"Company details, business partners, the draft and {d} archived documents will be deleted from this browser. This cannot be undone – export a backup first.",reset_ok:"Delete everything",reset_done:"All data has been reset.",
+ del_t:"Delete partner?",del_q:"\"{n}\" will be removed from your business partners. Documents that are already archived stay unchanged.",deleted:"Partner deleted.",
  storage_note:"Note: browser storage is not a GoBD-compliant, audit-proof archive. Download the original XML files regularly and store them in your archive system.",
  saved:"Saved.",imported:"Data imported.",storage_full:"Storage full – please export your data.",
  p_seller:"Seller / supplier",p_buyer:"Buyer / recipient",p_date:"Date",p_delivery:"Delivery",p_due:"Due",p_vatid:"VAT ID",p_pos:"#",
@@ -511,8 +546,10 @@ uk:{
  err_noxml:"У PDF не знайдено вбудованого е-рахунку (XML). Звичайний PDF не є е-рахунком.",err_xml:"Файл не є дійсним XRechnung/ZUGFeRD (CII або UBL).",
  too_big:"Оригінал завеликий для сховища браузера — архівується лише XML.",
  company:"Ваше підприємство",c_name:"Назва фірми",c_street:"Вулиця та №",c_zip:"Індекс",c_city:"Місто",c_vat:"USt-IdNr.",c_taxno:"Податковий номер",c_contact:"Контактна особа",c_phone:"Телефон",c_email:"E-mail (для рахунків)",c_iban:"IBAN",c_bic:"BIC",c_turn:"Загальний оборот 2026 (€)",ph_turn:"напр. 950000",
- partners:"Бізнес-партнери",p_new:"Новий партнер",p_edit:"Редагувати партнера",p_ref:"Референс покупця (типовий)",save:"Зберегти",cancel:"Скасувати",edit:"Редагувати",del:"Видалити",
- backup:"Резервна копія",export:"Експорт (JSON)",import:"Імпорт",reset:"Скинути все",reset_q:"Справді видалити всі локальні дані?",del_q:"Видалити партнера?",
+ partners:"Бізнес-партнери",p_new:"Новий партнер",p_edit:"Редагувати партнера",p_ref:"Референс покупця (типовий)",save:"Зберегти",cancel:"Скасувати",edit:"Редагувати",del:"Видалити",ok:"OK",
+ backup:"Резервна копія",export:"Експорт (JSON)",import:"Імпорт",reset:"Скинути все",
+ reset_t:"Скинути всі дані?",reset_q:"Дані фірми, бізнес-партнерів, чернетку та {d} заархівованих документів буде видалено з цього браузера. Цю дію не можна скасувати — спершу експортуйте резервну копію.",reset_ok:"Видалити все",reset_done:"Усі дані скинуто.",
+ del_t:"Видалити партнера?",del_q:"«{n}» буде видалено з ваших бізнес-партнерів. Уже заархівовані документи залишаться без змін.",deleted:"Партнера видалено.",
  storage_note:"Увага: сховище браузера не є архівом відповідно до GoBD. Регулярно завантажуйте оригінали XML і зберігайте їх у своїй архівній системі.",
  saved:"Збережено.",imported:"Дані імпортовано.",storage_full:"Сховище заповнене — експортуйте дані.",
  p_seller:"Продавець / постачальник",p_buyer:"Покупець / отримувач",p_date:"Дата",p_delivery:"Поставка",p_due:"Оплата до",p_vatid:"USt-IdNr.",p_pos:"№",
@@ -916,7 +953,9 @@ const IC={
  lock:'<svg viewBox="0 0 24 24"><path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9z"/></svg>',
  euro:'<svg viewBox="0 0 24 24"><path d="M15 18.5A6.5 6.5 0 0 1 9.2 15H15l1-2H8.6a6.6 6.6 0 0 1 0-2H16l1-2H9.2A6.5 6.5 0 0 1 15 5.5c1.6 0 3.1.6 4.2 1.6L21 5.3A9 9 0 0 0 6.5 9H3l-1 2h4.1a9 9 0 0 0 0 2H3l-1 2h4.5A9 9 0 0 0 21 18.7l-1.8-1.8a6.4 6.4 0 0 1-4.2 1.6z"/></svg>',
  up:'<svg viewBox="0 0 24 24"><path d="M19.4 10A7.5 7.5 0 0 0 5.4 8 6 6 0 0 0 6 20h13a5 5 0 0 0 .4-10zM14 13v4h-4v-4H7l5-5 5 5z"/></svg>',
- pdf:'<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm4 18H6V4h7v5h5zM8 12h8v2H8zm0 4h8v2H8z"/></svg>'};
+ pdf:'<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm4 18H6V4h7v5h5zM8 12h8v2H8zm0 4h8v2H8z"/></svg>',
+ warn:'<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z"/></svg>',
+ trash:'<svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zm2.5-7.6 1.4-1.4L12 12.1l2.1-2.1 1.4 1.4-2.1 2.1 2.1 2.1-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2.1zM15.5 4l-1-1h-5l-1 1H5v2h14V4z"/></svg>'};
 const LOGO='<svg width="34" height="34" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#e0a526"/><path d="M12 8h12l6 6v18a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z" fill="#fff"/><path d="M24 8v6h6" fill="#f5d98f"/><path d="m17 19-3.5 3.5L17 26m6-7 3.5 3.5L23 26m-1.6-8.5-2.8 10" stroke="#0b3f3c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /* ================= RENDER ================= */
@@ -1137,6 +1176,29 @@ function renderDocModal(){
  <div class="mbody"><div class="tabs">${[['view','m_view'],['xml','m_xml'],['info','m_info']].map(([k,l])=>`<button class="${mstate.tab===k?'on':''}" data-act="mtab" data-tab="${k}">${t(l)}</button>`).join('')}</div>${body}</div>
  <div class="mfoot row end"><button class="btn" data-act="verify">${IC.lock}${t('m_verify')}</button><button class="btn" data-act="print">${t('m_print')}</button>${p?`<button class="btn" data-act="pdf">${IC.pdf}${t('pdf_btn')}</button>`:''}<button class="btn pri" data-act="dl">${t('m_dl')}</button></div>`)}
 
+/* ---------- Confirm dialog (replaces window.confirm) ---------- */
+/* ask({title,msg,ok,cancel,danger,icon}) → Promise<boolean> */
+let dlgState=null;
+function ask({title,msg='',ok,cancel,danger=true,icon}={}){
+ return new Promise(resolve=>{
+  if(dlgState)dlgState.done(false); // close a previous dialog, if any
+  const el=$('#dlg'),yes=$('#dlgYes'),no=$('#dlgNo'),ic=$('#dlgI'),m=$('#dlgM');
+  $('#dlgT').textContent=title||'';
+  m.textContent=msg;m.hidden=!msg;
+  ic.className='dic'+(danger?'':' info');ic.innerHTML=icon||(danger?IC.warn:IC.lock);
+  yes.textContent=ok||t('ok');no.textContent=cancel||t('cancel');
+  yes.className='btn '+(danger?'del':'pri');no.className='btn';
+  const prev=document.activeElement;
+  const done=v=>{
+   if(!dlgState)return;dlgState=null;
+   el.classList.remove('on');el.setAttribute('aria-hidden','true');
+   if(prev&&prev.isConnected&&typeof prev.focus==='function'){try{prev.focus({preventScroll:true})}catch(e){}}
+   resolve(v)};
+  dlgState={done};
+  el.classList.add('on');el.removeAttribute('aria-hidden');
+  (danger?no:yes).focus(); // destructive: focus "Cancel" first
+ })}
+
 /* ---------- Settings ---------- */
 const PF=[['name','c_name'],['street','c_street'],['zip','c_zip'],['city','c_city'],['vatId','c_vat'],['email','c_email'],['contact','c_contact'],['phone','c_phone'],['iban','c_iban'],['bic','c_bic']];
 function vSettings(){
@@ -1191,10 +1253,19 @@ document.addEventListener('click',async e=>{
   case'savePartner':{const o={};document.querySelectorAll('[data-p]').forEach(i=>o[i.dataset.p]=i.value.trim());if(!o.name){toast(t('c_name')+' ?','err');return}
    if(S.editPartner==='new'){o.id=uid();o.country='DE';S.contacts.push(o);if(S.draft&&!S.draft.partnerId)S.draft.partnerId=o.id}else Object.assign(S.contacts.find(x=>x.id===S.editPartner),o);
    S.editPartner=null;if(save())toast(t('saved'),'ok');render();break}
-  case'delPartner':if(confirm(t('del_q'))){S.contacts=S.contacts.filter(x=>x.id!==b.dataset.id);save();render()}break;
+  case'delPartner':{const p=S.contacts.find(x=>x.id===b.dataset.id);if(!p)break;
+   const yes=await ask({title:t('del_t'),msg:t('del_q',{n:p.name||'?'}),ok:t('del'),icon:IC.trash});
+   if(!yes)break;
+   S.contacts=S.contacts.filter(x=>x.id!==p.id);
+   if(S.draft&&S.draft.partnerId===p.id){S.draft.partnerId='';S.draft.buyerRef=''}
+   if(S.editPartner===p.id)S.editPartner=null;
+   if(save())toast(t('deleted'),'ok');render();break}
   case'export':download(`e-rechnung-backup-${iso(new Date())}.json`,JSON.stringify(S,null,1),'application/json');break;
   case'importBackup':$('#backupIn').click();break;
-  case'reset':if(confirm(t('reset_q'))){localStorage.removeItem(LS_KEY);S=defaults();pending=null;render()}break;
+  case'reset':{const yes=await ask({title:t('reset_t'),msg:t('reset_q',{d:S.docs.length}),ok:t('reset_ok'),icon:IC.warn});
+   if(!yes)break;
+   const lang=S.lang;localStorage.removeItem(LS_KEY);S=defaults();S.lang=lang;pending=null;closeModal();
+   render();window.scrollTo(0,0);toast(t('reset_done'),'ok');break}
  }});
 document.addEventListener('input',e=>{
  const el=e.target;
@@ -1209,7 +1280,16 @@ $('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(f)handle
 $('#backupIn').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{S=Object.assign(defaults(),JSON.parse(await f.text()));if(!LANGS.includes(S.lang))S.lang='de';if(save())toast(t('imported'),'ok');render()}catch(err){toast(t('err_xml'),'err')}e.target.value=''});
 ['dragover','dragenter'].forEach(ev=>document.addEventListener(ev,e=>{const d=e.target.closest?.('#drop');if(d){e.preventDefault();d.classList.add('over')}}));
 ['dragleave','drop'].forEach(ev=>document.addEventListener(ev,e=>{const d=e.target.closest?.('#drop');if(d){e.preventDefault();d.classList.remove('over');if(ev==='drop'&&e.dataTransfer.files[0])handleFile(e.dataTransfer.files[0])}}));
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+/* Confirm dialog buttons */
+$('#dlgYes').addEventListener('click',()=>dlgState?.done(true));
+$('#dlgNo').addEventListener('click',()=>dlgState?.done(false));
+$('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')dlgState?.done(false)});
+document.addEventListener('keydown',e=>{
+ if(dlgState){ // confirm dialog has priority over the document modal
+  if(e.key==='Escape'){e.preventDefault();dlgState.done(false);return}
+  if(e.key==='Tab'){e.preventDefault();const f=[$('#dlgNo'),$('#dlgYes')],i=f.indexOf(document.activeElement);f[(i+(e.shiftKey?-1:1)+f.length)%f.length].focus()}
+  return}
+ if(e.key==='Escape')closeModal()});
 render();
 </script>
 </body>
